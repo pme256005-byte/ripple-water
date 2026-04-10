@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>Pixel Water | Mouse-Only Ripple Trail</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            user-select: none;
+        }
+
+        body {
+            min-height: 100vh;
+            background: linear-gradient(145deg, #07101f 0%, #0a1225 100%);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            font-family: 'Courier New', 'Monaco', 'VT323', monospace;
+            padding: 20px;
+        }
+
+        .ripple-container {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 18px;
+            background: rgba(0, 0, 0, 0.4);
+            padding: 22px 20px 20px 20px;
+            border-radius: 48px;
+            backdrop-filter: blur(3px);
+            box-shadow: 0 25px 40px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+        }
+
+        canvas {
+            display: block;
+            margin: 0 auto;
+            border-radius: 24px;
+            box-shadow: 0 12px 28px rgba(0, 0, 0, 0.6), 0 0 0 4px #1e2f3f, 0 0 0 8px #0a0f1a;
+            cursor: crosshair;
+            image-rendering: crisp-edges;
+            image-rendering: pixelated;
+            transition: transform 0.08s ease;
+        }
+        canvas:active {
+            transform: scale(0.99);
+        }
+
+        .info-panel {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: center;
+            gap: 18px;
+            align-items: center;
+            background: #0c1322cc;
+            backdrop-filter: blur(8px);
+            padding: 8px 24px;
+            border-radius: 60px;
+            border: 1px solid #2c405e;
+            font-weight: bold;
+        }
+
+        .info-text {
+            color: #b9f0ff;
+            text-shadow: 0 0 4px #00a6ff;
+            letter-spacing: 1px;
+            font-size: 1rem;
+        }
+
+        .info-text span {
+            display: inline-block;
+            background: #00000070;
+            padding: 4px 12px;
+            border-radius: 30px;
+            font-family: monospace;
+        }
+
+        button {
+            background: #1f3145;
+            border: none;
+            color: #caf4ff;
+            font-family: 'Courier New', monospace;
+            font-weight: bold;
+            font-size: 0.9rem;
+            padding: 6px 20px;
+            border-radius: 60px;
+            cursor: pointer;
+            box-shadow: 0 2px 6px black;
+            transition: all 0.1s linear;
+            letter-spacing: 1px;
+        }
+
+        button:hover {
+            background: #2f4a6b;
+            color: white;
+            transform: scale(0.96);
+            box-shadow: inset 0 1px 3px rgba(0,0,0,0.4);
+        }
+
+        .badge {
+            font-size: 0.72rem;
+            background: #00000066;
+            border-radius: 60px;
+            padding: 5px 14px;
+            color: #8bbcdb;
+        }
+
+        @media (max-width: 700px) {
+            .info-text { font-size: 0.75rem; }
+            button { padding: 5px 14px; font-size: 0.75rem; }
+            .ripple-container { padding: 14px 12px; }
+        }
+    </style>
+</head>
+<body>
+<div>
+    <div class="ripple-container">
+        <canvas id="waterCanvas" width="640" height="640"></canvas>
+        <div class="info-panel">
+            <div class="info-text">🐟 <span>MOUSE TRAIL RIPPLES</span> 🌊</div>
+            <div class="info-text">🖱️ MOVE MOUSE → flowing waves (only mouse)</div>
+            <button id="resetBtn">🌀 RESET WATER</button>
+            <div class="badge">✨ pure mouse interaction | no auto drops</div>
+        </div>
+        <div style="font-size: 12px; color: #7ea6c9; font-family: monospace;">✦ move your mouse over the pixel surface — gentle ripples follow ✦</div>
+    </div>
+</div>
+
+<script>
+    (function() {
+        // --------------------------------------------------------------
+        //  PIXEL WATER RIPPLE SIMULATION (64x64 GRID → BLOCKY WATER)
+        // --------------------------------------------------------------
+        const GRID_W = 64;
+        const GRID_H = 64;
+        const DAMPING = 0.985;      // energy retention
+        const canvas = document.getElementById('waterCanvas');
+        const ctx = canvas.getContext('2d');
+        
+        const CELL_W = canvas.width / GRID_W;   // = 10px
+        const CELL_H = canvas.height / GRID_H;  // = 10px
+        
+        // wave height buffers
+        let current = Array(GRID_H).fill().map(() => Array(GRID_W).fill(0));
+        let previous = Array(GRID_H).fill().map(() => Array(GRID_W).fill(0));
+        
+        // helper: reset buffers to zero
+        function zeroBuffers() {
+            current = Array(GRID_H).fill().map(() => Array(GRID_W).fill(0));
+            previous = Array(GRID_H).fill().map(() => Array(GRID_W).fill(0));
+        }
+        
+        // add energy at exact pixel cell (col, row) with custom magnitude
+        function addWaterDrop(col, row, magnitude = 280) {
+            if (col < 0 || col >= GRID_W || row < 0 || row >= GRID_H) return;
+            // apply energy to current field
+            current[row][col] += magnitude;
+            
+            // extra gentle neighbor ripple for organic bloom (only if magnitude is decent)
+            if (magnitude > 60) {
+                for (let dy = -1; dy <= 1; dy++) {
+                    for (let dx = -1; dx <= 1; dx++) {
+                        if ((dx === 0 && dy === 0)) continue;
+                        const nx = col + dx;
+                        const ny = row + dy;
+                        if (nx >= 0 && nx < GRID_W && ny >= 0 && ny < GRID_H) {
+                            current[ny][nx] += magnitude * 0.14;
+                        }
+                    }
+                }
+            }
+            // avoid extreme blowout (clamp for stability)
+            if (current[row][col] > 750) current[row][col] = 750;
+        }
+        
+        // physics update: wave propagation using finite difference
+        function updateRipples() {
+            let next = Array(GRID_H).fill().map(() => Array(GRID_W).fill(0));
+            
+            for (let y = 1; y < GRID_H - 1; y++) {
+                for (let x = 1; x < GRID_W - 1; x++) {
+                    const sumNeighbors = current[y-1][x] + current[y+1][x] + current[y][x-1] + current[y][x+1];
+                    let newVal = (sumNeighbors / 2) - previous[y][x];
+                    newVal *= DAMPING;
+                    next[y][x] = newVal;
+                }
+            }
+            // boundaries stay zero (absorbing)
+            previous = current.map(row => [...row]);
+            current = next.map(row => [...row]);
+        }
+        
+        // draw pixel grid with dynamic water colors (blue/cyan/white crests)
+        function drawPixelRipples() {
+            for (let row = 0; row < GRID_H; row++) {
+                for (let col = 0; col < GRID_W; col++) {
+                    const heightVal = current[row][col];
+                    // map height range (-100 .. +320) to brightness
+                    let t = (heightVal + 55) / 240;
+                    t = Math.min(Math.max(t, 0.1), 0.96);
+                    
+                    let lightness = 28 + (t * 60);
+                    if (heightVal > 85) lightness = Math.min(lightness + (heightVal - 85) * 0.12, 94);
+                    if (heightVal < -42) lightness = Math.max(lightness - 9, 16);
+                    
+                    let saturation = 76;
+                    if (heightVal > 110) saturation = 92;
+                    if (heightVal < -38) saturation = 65;
+                    
+                    const color = `hsl(201, ${saturation}%, ${lightness}%)`;
+                    ctx.fillStyle = color;
+                    const xPos = col * CELL_W;
+                    const yPos = row * CELL_H;
+                    ctx.fillRect(xPos, yPos, CELL_W, CELL_H);
+                    
+                    // subtle pixel grid line on high contrast ripples (enhances pixel look)
+                    if (heightVal > 65 || heightVal < -28) {
+                        ctx.globalAlpha = 0.18;
+                        ctx.strokeStyle = '#ffffff';
+                        ctx.lineWidth = 0.6;
+                        ctx.strokeRect(xPos, yPos, CELL_W, CELL_H);
+                        ctx.globalAlpha = 1.0;
+                    }
+                }
+            }
+        }
+        
+        // ------------------------------
+        //  MOUSE TRAIL RIPPLES (ONLY EFFECT)
+        // ------------------------------
+        function getGridFromMouse(e) {
+            const rect = canvas.getBoundingClientRect();
+            const scaleX = canvas.width / rect.width;
+            const scaleY = canvas.height / rect.height;
+            
+            let clientX = e.clientX;
+            let clientY = e.clientY;
+            
+            let canvasX = (clientX - rect.left) * scaleX;
+            let canvasY = (clientY - rect.top) * scaleY;
+            canvasX = Math.min(Math.max(canvasX, 0), canvas.width);
+            canvasY = Math.min(Math.max(canvasY, 0), canvas.height);
+            
+            const gridCol = Math.floor(canvasX / CELL_W);
+            const gridRow = Math.floor(canvasY / CELL_H);
+            return { col: gridCol, row: gridRow };
+        }
+        
+        // create trailing ripple on mouse move (gentle continuous wake)
+        function addMouseTrailRipple(e) {
+            const { col, row } = getGridFromMouse(e);
+            if (col >= 0 && col < GRID_W && row >= 0 && row < GRID_H) {
+                // soft ripple magnitude that follows cursor (subtle, smooth)
+                const trailMag = 58 + Math.random() * 24;   // 58~82 range -> nice gentle trail
+                addWaterDrop(col, row, trailMag);
+                // optional tiny neighbor flicker for more fluid pixel feel
+                if (Math.random() > 0.75) {
+                    const dx = (Math.random() > 0.5 ? 1 : -1);
+                    const dy = (Math.random() > 0.5 ? 1 : -1);
+                    const nx = Math.min(GRID_W-1, Math.max(0, col + dx));
+                    const ny = Math.min(GRID_H-1, Math.max(0, row + dy));
+                    if ((nx !== col || ny !== row)) {
+                        addWaterDrop(nx, ny, trailMag * 0.45);
+                    }
+                }
+            }
+        }
+        
+        // Throttling for mousemove: smooth performance without overloading
+        let pendingMouseEvent = null;
+        let frameRequested = false;
+        
+        function throttledMouseTrail(e) {
+            pendingMouseEvent = e;
+            if (!frameRequested) {
+                frameRequested = true;
+                requestAnimationFrame(() => {
+                    if (pendingMouseEvent) {
+                        addMouseTrailRipple(pendingMouseEvent);
+                        pendingMouseEvent = null;
+                    }
+                    frameRequested = false;
+                });
+            }
+        }
+        
+        // reset water to calm state with a subtle central ripple (just for ambiance)
+        function resetSimulation() {
+            zeroBuffers();
+            // very gentle initial center wave to show water is alive, but no automatic repetition
+            const cx = Math.floor(GRID_W / 2);
+            const cy = Math.floor(GRID_H / 2);
+            addWaterDrop(cx, cy, 180);
+            addWaterDrop(cx+1, cy, 70);
+            addWaterDrop(cx-1, cy, 70);
+            addWaterDrop(cx, cy+1, 70);
+            addWaterDrop(cx, cy-1, 70);
+        }
+        
+        // Animation loop
+        let animationId = null;
+        function animate() {
+            updateRipples();
+            drawPixelRipples();
+            animationId = requestAnimationFrame(animate);
+        }
+        
+        // --------------------------------------------------------------
+        //  EVENT BINDING + INIT (ONLY MOUSE MOVE, NO CLICK, NO AUTO DROPS)
+        // --------------------------------------------------------------
+        function init() {
+            zeroBuffers();
+            // initial soft ripple to show water responsiveness (not repeating)
+            const cx = Math.floor(GRID_W / 2);
+            const cy = Math.floor(GRID_H / 2);
+            addWaterDrop(cx, cy, 200);
+            addWaterDrop(cx+1, cy, 80);
+            addWaterDrop(cx-1, cy, 80);
+            addWaterDrop(cx, cy+1, 80);
+            addWaterDrop(cx, cy-1, 80);
+            
+            // ONLY mouse move effect (ripple trail)
+            canvas.addEventListener('mousemove', throttledMouseTrail);
+            
+            // NO click / tap splash – remove any other interactive ripple generation
+            // explicitly prevent click from adding energy (disabled)
+            // we also do not attach touch events to keep "mouse only" effect, but for touch devices,
+            // we avoid adding any effect (since spec says "just mouse effect")
+            // However, to be clean, we do not add touchstart or touchmove handlers.
+            
+            // Reset button – allows user to clear waves manually (but no auto generation)
+            const resetBtn = document.getElementById('resetBtn');
+            if (resetBtn) {
+                resetBtn.addEventListener('click', () => {
+                    resetSimulation();
+                });
+            }
+            
+            // NO auto rain interval, NO click splash, NO periodic drops
+            // start animation only
+            animate();
+        }
+        
+        window.addEventListener('beforeunload', () => {
+            if (animationId) cancelAnimationFrame(animationId);
+        });
+        
+        window.addEventListener('load', init);
+    })();
+</script>
+</body>
+</html>
